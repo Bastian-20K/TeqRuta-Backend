@@ -25,8 +25,8 @@ public class SecurityConfig {
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/viajes", "/api/viajes/*").hasRole("TECNICO")
-                        .requestMatchers(HttpMethod.PUT, "/api/viajes/*").hasRole("TECNICO")
+                        .requestMatchers(HttpMethod.GET, "/api/viajes", "/api/viajes/*", "/api/viajes/*/boleta").hasRole("TECNICO")
+                        .requestMatchers(HttpMethod.PUT, "/api/viajes/*", "/api/viajes/*/boleta").hasRole("TECNICO")
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth.jwt(jwt -> jwt.jwtAuthenticationConverter(token ->
                         new JwtAuthenticationToken(token,

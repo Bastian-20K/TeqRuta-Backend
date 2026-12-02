@@ -78,7 +78,7 @@ public class ViajeService {
         return respuesta(viajes.saveAndFlush(viaje));
     }
 
-    private static void verificarTecnico(Usuario usuario) {
+    static void verificarTecnico(Usuario usuario) {
         if (usuario == null || !usuario.isHabilitado() || usuario.getRol() != Rol.TECNICO) {
             throw new ApiException(HttpStatus.FORBIDDEN, "Acceso denegado");
         }

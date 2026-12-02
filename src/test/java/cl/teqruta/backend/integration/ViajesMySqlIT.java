@@ -1,13 +1,19 @@
 package cl.teqruta.backend.integration;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
 
 import cl.teqruta.backend.entity.Rol;
 import cl.teqruta.backend.entity.Usuario;
@@ -123,6 +129,99 @@ class ViajesMySqlIT {
         assertEquals(200, enviar("PUT", ruta, token, finalizado(3, "editado")).statusCode());
         assertEquals(200, enviar("PUT", otroId, token, inicial).statusCode());
         assertTrue(viajes.existsById(id));
+    }
+
+    @Test
+    void cargaRecuperaYReemplazaUnaBoletaConRevisionIndependiente() throws Exception {
+        String propio = token(crear(Rol.TECNICO));
+        String viaje = "/api/viajes/" + UUID.randomUUID();
+        String ruta = viaje + "/boleta";
+        byte[] png = foto("png", 16, 16);
+        byte[] jpeg = foto("jpeg", 16, 16);
+        var original = enviar("PUT", viaje, propio, finalizado(12, "A"));
+        assertEquals(200, original.statusCode());
+        assertEquals(404, enviar("GET", ruta, propio, null).statusCode());
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var primero = executor.submit(() -> subir(ruta, propio, "1", png));
+            var segundo = executor.submit(() -> subir(ruta, propio, "1", png));
+            for (var resultado : List.of(primero, segundo)) {
+                var respuesta = resultado.get(30, TimeUnit.SECONDS);
+                assertEquals(204, respuesta.statusCode());
+                assertEquals("1", respuesta.headers().firstValue("X-Revision-Local").orElseThrow());
+                assertEquals(0, respuesta.body().length);
+            }
+        }
+        verificarFoto(ruta, propio, "1", "image/png", png);
+        assertEquals(409, subir(ruta, propio, "1", jpeg).statusCode());
+        assertEquals(204, subir(ruta, propio, "3", jpeg).statusCode());
+        assertEquals(409, subir(ruta, propio, "2", png).statusCode());
+        verificarFoto(ruta, propio, "3", "image/jpeg", jpeg);
+        assertEquals(JSON.readTree(original.body()), JSON.readTree(enviar("GET", viaje, propio, null).body()));
+    }
+
+    @Test
+    void rechazaFotosInvalidasYRestringeLaBoletaAlPropietario() throws Exception {
+        String propio = token(crear(Rol.TECNICO));
+        String ajeno = token(crear(Rol.TECNICO));
+        String admin = token(crear(Rol.ADMIN));
+        String viaje = "/api/viajes/" + UUID.randomUUID();
+        String ruta = viaje + "/boleta";
+        assertEquals(200, enviar("PUT", viaje, propio, finalizado(1, "A")).statusCode());
+        byte[] png = foto("png", 16, 16);
+        assertEquals(400, subir(ruta, propio, "0", png).statusCode());
+        assertEquals(400, subir(ruta, propio, "1", new byte[]{1, 2, 3}).statusCode());
+        assertEquals(400, subir(ruta, propio, "1", Arrays.copyOf(png, png.length - 1)).statusCode());
+        assertEquals(400, subir(ruta, propio, "1", foto("gif", 16, 16)).statusCode());
+        assertEquals(400, subir(ruta, propio, "1", foto("png", 4097, 1)).statusCode());
+        assertEquals(413, subir(ruta, propio, "1", new byte[2 * 1024 * 1024 + 1]).statusCode());
+        assertEquals(404, enviar("GET", ruta, propio, null).statusCode());
+
+        assertEquals(204, subir(ruta, propio, "1", png).statusCode());
+        assertEquals(404, subir(ruta, ajeno, "2", png).statusCode());
+        assertEquals(404, enviar("GET", ruta, ajeno, null).statusCode());
+        assertEquals(403, subir(ruta, admin, "2", png).statusCode());
+        assertEquals(403, enviar("GET", ruta, admin, null).statusCode());
+        assertEquals(401, subir(ruta, null, "2", png).statusCode());
+        assertEquals(401, enviar("GET", ruta, null, null).statusCode());
+        verificarFoto(ruta, propio, "1", "image/png", png);
+    }
+
+    private static byte[] foto(String formato, int ancho, int alto) throws IOException {
+        var salida = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(ancho, alto, BufferedImage.TYPE_INT_RGB), formato, salida));
+        return salida.toByteArray();
+    }
+
+    private HttpResponse<byte[]> subir(String ruta, String token, String revision, byte[] foto) throws Exception {
+        String limite = "teqruta-" + UUID.randomUUID();
+        var cabecera = HttpRequest.BodyPublishers.ofString(
+                "--" + limite + "\r\nContent-Disposition: form-data; name=\"revisionLocal\"\r\n\r\n"
+                        + revision + "\r\n--" + limite
+                        + "\r\nContent-Disposition: form-data; name=\"foto\"; filename=\"boleta.bin\""
+                        + "\r\nContent-Type: application/octet-stream\r\n\r\n");
+        var cierre = HttpRequest.BodyPublishers.ofString("\r\n--" + limite + "--\r\n");
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + puerto + ruta))
+                .timeout(java.time.Duration.ofSeconds(15))
+                .header("Content-Type", "multipart/form-data; boundary=" + limite)
+                .PUT(HttpRequest.BodyPublishers.concat(cabecera, HttpRequest.BodyPublishers.ofByteArray(foto), cierre));
+        if (token != null) {
+            request.header("Authorization", "Bearer " + token);
+        }
+        return cliente.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+    }
+
+    private void verificarFoto(String ruta, String token, String revision, String mime, byte[] foto) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://localhost:" + puerto + ruta))
+                .timeout(java.time.Duration.ofSeconds(15))
+                .header("Authorization", "Bearer " + token).GET().build();
+        var respuesta = cliente.send(request, HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(200, respuesta.statusCode());
+        assertEquals(revision, respuesta.headers().firstValue("X-Revision-Local").orElseThrow());
+        assertEquals(mime, respuesta.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals(Integer.toString(foto.length), respuesta.headers().firstValue("Content-Length").orElseThrow());
+        assertEquals("no-store", respuesta.headers().firstValue("Cache-Control").orElseThrow());
+        assertArrayEquals(foto, respuesta.body());
     }
 
     private String crear(Rol rol) {

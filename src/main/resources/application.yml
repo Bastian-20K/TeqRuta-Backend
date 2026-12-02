@@ -3,6 +3,10 @@ server:
 spring:
   application:
     name: teqruta-backend
+  servlet:
+    multipart:
+      max-file-size: 2MB
+      max-request-size: 2113536B
   datasource:
     url: ${TEQRUTA_DB_URL}
     username: ${TEQRUTA_DB_USERNAME}

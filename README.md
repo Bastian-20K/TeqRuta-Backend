@@ -1,6 +1,6 @@
 # TeqRuta Backend
 
-API monolítica para respaldar los viajes registrados en Android. Usa Java 25, Spring Boot 4.0.10, Maven Wrapper 3.3.4 con Maven 3.9.14 y MySQL 8.4. El JAR sirve en el puerto 8080.
+API monolítica para respaldar los viajes registrados en Android y sus fotografías de boletas. Usa Java 25, Spring Boot 4.0.10 y Maven Wrapper 3.3.4 con Maven 3.9.14. El JAR sirve en el puerto 8080. La configuración original documenta MySQL 8.4 y el flujo de viajes ya se verificó con MariaDB de XAMPP.
 
 ## Estructura
 
@@ -12,31 +12,33 @@ API monolítica para respaldar los viajes registrados en Android. Usa Java 25, S
 | `service/` | Autenticación, cálculo y sincronización |
 | `entity/`, `repository/` | Entidades y acceso a MySQL |
 | `security/`, `config/` | JWT, BCrypt, permisos y alta de usuarios por consola |
-| `src/main/resources/` | Configuración y migración inicial |
+| `src/main/resources/` | Configuración y migraciones Flyway |
 | `src/test/java/cl/teqruta/backend/` | Pruebas unitarias y de integración |
 
 Los starters administrados por Spring Boot incluyen Web MVC, Data JPA, Bean Validation, Security, OAuth2 Resource Server, Flyway, Actuator y Test. Se agregan MySQL Connector/J y `flyway-mysql` en tiempo de ejecución.
 
 La migración [V1__usuarios_y_viajes.sql](src/main/resources/db/migration/V1__usuarios_y_viajes.sql) crea `usuarios` y `viajes`. Los usuarios tienen un nombre único y un hash BCrypt. Los viajes tienen UUID como clave primaria global, propietario mediante clave foránea e índice por usuario y fecha. Hibernate valida el esquema con `ddl-auto=validate`.
 
+La migración [V2__boletas.sql](src/main/resources/db/migration/V2__boletas.sql) agrega `boletas` para MariaDB 10.4 y MySQL. `viaje_id` es clave primaria y foránea. La tabla guarda la imagen en un `MEDIUMBLOB`, su tipo MIME, tamaño en bytes, revisión local y fecha de modificación asignada por el servidor en milisegundos UTC. Las fotos se incluyen en los respaldos de la base de datos.
+
 ### Inventario de archivos Java
 
 - Raíz del paquete: `TeqRutaApplication.java`.
 - `controller`: `AuthController.java`, `ViajeController.java`.
-- `service`: `AuthService.java`, `ReglasViaje.java`, `ViajeService.java`.
-- `repository`: `UsuarioRepository.java`, `ViajeRepository.java`.
-- `entity`: `Usuario.java`, `Viaje.java`, `Rol.java`, `EstadoViaje.java`, `Vehiculo.java`.
+- `service`: `AuthService.java`, `ReglasViaje.java`, `ViajeService.java`, `BoletaService.java`, `ImagenBoleta.java`.
+- `repository`: `UsuarioRepository.java`, `ViajeRepository.java`, `BoletaRepository.java`.
+- `entity`: `Usuario.java`, `Viaje.java`, `Boleta.java`, `Rol.java`, `EstadoViaje.java`, `Vehiculo.java`.
 - `dto`: `LoginSolicitud.java`, `LoginRespuesta.java`, `ViajeSolicitud.java`, `ViajeRespuesta.java`.
 - `security`: `Credenciales.java`, `TokensJwt.java`.
 - `config`: `CrearUsuario.java`, `JwtConfig.java`, `PasswordsConfig.java`, `SecurityConfig.java`.
 - `exception`: `ApiException.java`, `ApiExceptionHandler.java`.
 - Pruebas: `config/JwtTest.java`, `service/ReglasViajeTest.java`, `integration/ViajesMySqlIT.java`.
 
-Los demás archivos son `.gitignore`, `README.md`, `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `application.yml`, `application-crear-usuario.yml` y la migración V1.
+Los demás archivos son `.gitignore`, `README.md`, `pom.xml`, `mvnw`, `mvnw.cmd`, `.mvn/wrapper/maven-wrapper.properties`, `application.yml`, `application-crear-usuario.yml` y las migraciones V1 y V2.
 
 ## MySQL y configuración
 
-En una instancia de desarrollo, un operador con permisos puede crear un esquema vacío y dos cuentas locales. Ejecuta este SQL manualmente en el cliente MySQL. El servidor genera y muestra las contraseñas de ambas cuentas.
+El siguiente SQL de aprovisionamiento corresponde a MySQL 8.4. Para MariaDB de XAMPP usa el esquema y las cuentas ya configurados. Flyway aplica V2 al esquema existente. En una instancia nueva de MySQL 8.4, el servidor genera y muestra las contraseñas de ambas cuentas.
 
 ```sql
 CREATE DATABASE teqruta_db CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;
@@ -100,7 +102,7 @@ java -jar .\target\teqruta-backend-0.1.0-SNAPSHOT.jar
 
 ## Contrato HTTP
 
-Todas las solicitudes con cuerpo usan `Content-Type: application/json`. Para viajes envía `Authorization: Bearer <accessToken>`.
+Login y sincronización de viajes usan `Content-Type: application/json`. La carga de boletas usa `multipart/form-data`. Para viajes y boletas envía `Authorization: Bearer <accessToken>`.
 
 | Método y ruta | Respuesta |
 | --- | --- |
@@ -108,6 +110,8 @@ Todas las solicitudes con cuerpo usan `Content-Type: application/json`. Para via
 | `GET /api/viajes` | 200 con un arreglo de viajes propios, ordenado por `inicioUtc` descendente e `id` ascendente |
 | `GET /api/viajes/{id}` | 200 con un viaje propio, 404 si no existe o pertenece a otra cuenta |
 | `PUT /api/viajes/{id}` | 200 con el viaje aceptado y su revisión, incluso en la creación o el reenvío idéntico |
+| `PUT /api/viajes/{viajeId}/boleta` | 204 con la revisión aceptada en `X-Revision-Local` |
+| `GET /api/viajes/{viajeId}/boleta` | 200 con la imagen y su revisión en `X-Revision-Local` |
 | `GET /actuator/health` | Público. Devuelve solo el estado general, por ejemplo `{"status":"UP"}` con 200 o `{"status":"DOWN"}` con 503 |
 
 ### Login
@@ -194,6 +198,31 @@ Los errores de negocio, validación, login y JSON devuelven `application/problem
 
 Los errores de campos agregan `"campos":["odometroInicio"]` con los nombres inválidos. Para rechazos del filtro de seguridad, usa el código HTTP y, si está presente, el encabezado `WWW-Authenticate`. El filtro no garantiza un cuerpo JSON.
 
+### Carga y descarga de boletas
+
+Usa el UUID canónico en minúsculas de un viaje ya sincronizado. Solo puede acceder el técnico propietario con una cuenta habilitada.
+
+El PUT recibe estas partes en `multipart/form-data`.
+
+| Parte | Valor |
+| --- | --- |
+| `foto` | Archivo binario JPEG o PNG. El servidor detecta y decodifica el formato a partir de los bytes. El tamaño máximo es 2 MiB (2.097.152 bytes), con un máximo de 4.096 píxeles por lado y 8.000.000 píxeles en total |
+| `revisionLocal` | Parte de texto con un entero positivo de 64 bits, en decimal, con 1 a 19 dígitos y sin signo ni espacios |
+
+La solicitud multipart completa admite hasta 2.113.536 bytes. El PUT devuelve `204 No Content` y `X-Revision-Local` con la revisión persistida. La primera carga crea la boleta. Repetir la revisión con los mismos bytes devuelve 204 y conserva la fecha almacenada. Una revisión superior reemplaza la imagen y actualiza la fecha. Una revisión inferior o la misma revisión con otra imagen válida devuelve 409. La revisión de la boleta es independiente de la del viaje.
+
+El GET devuelve `200 OK` con los bytes originales, `Content-Type: image/jpeg` o `image/png`, `Content-Length` en bytes, `X-Revision-Local` y `Cache-Control: no-store`.
+
+| Estado | Motivo |
+| --- | --- |
+| 400 | UUID no canónico, parte ausente, multipart malformado, revisión inválida o imagen inválida, vacía, no admitida o de dimensiones excesivas |
+| 401 | Token ausente, inválido o vencido |
+| 403 | Rol sin permiso o cuenta inhabilitada |
+| 404 | Viaje inexistente o ajeno en ambos métodos, o boleta todavía ausente al hacer GET |
+| 409 | Conflicto de revisión o de persistencia |
+| 413 | Se excedió el límite del archivo o de la solicitud multipart |
+| 415 | Tipo de contenido de la solicitud incompatible con el PUT |
+
 ## Prueba manual de endpoints
 
 Con el servidor iniciado, ejecuta en PowerShell:
@@ -247,6 +276,11 @@ $env:TEQRUTA_TEST_DB_PASSWORD = Read-TeqRutaSecret 'Contraseña MySQL de integra
 
 La integración verifica salud, login correcto e incorrecto, acceso sin token y con token inválido, permisos por rol, viajes ajenos, UUID inválido, creación finalizada offline, creación y cierre en línea, edición posterior, reenvíos concurrentes sin duplicados, un solo viaje activo y rechazo de revisiones obsoletas o conflictivas.
 
+### Estado de la verificación
+
+- **Confirmado por el usuario antes de la fase 3.3.1:** autenticación JWT, persistencia de viajes en MariaDB y sincronización de viajes con Android.
+- **Pendiente de ejecución local:** migración V2 en MariaDB 10.4 de XAMPP y pruebas automatizadas de boletas añadidas a `ViajesMySqlIT`. Cubren carga inicial y reenvío concurrente, reemplazo, revisiones obsoletas y conflictivas, imágenes inválidas y límites, acceso de propietario y descarga con encabezados y bytes exactos. El perfil existente `mysql-it` ejecuta estas pruebas sobre el esquema desechable.
+
 ## Integración futura con Retrofit
 
 - Modela solicitud y respuesta por separado. En Kotlin usa `String` para el UUID, `Long` para las fechas y versiones, `Int` para odómetros, distancia, peajes y costo, y tipos anulables para el cierre.
@@ -257,5 +291,5 @@ La integración verifica salud, login correcto e incorrecto, acceso sin token y 
 
 ## Límites de esta entrega
 
-Tarifas provisionales, listado sin paginación, JWT de corta duración con reautenticación y sin refresh token, y sin permisos de supervisión, finanzas o administración de viajes. Antes de exponer el login públicamente, configura limitación de intentos en el perímetro. La verificación de compilación, arranque, migración y pruebas queda pendiente de ejecución local.
+Tarifas provisionales, listado sin paginación, JWT de corta duración con reautenticación y sin refresh token, y sin permisos de supervisión, finanzas o administración de viajes. Antes de exponer el login públicamente, configura limitación de intentos en el perímetro.
 
