@@ -1,0 +1,37 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: teqruta-backend
+  datasource:
+    url: ${TEQRUTA_DB_URL}
+    username: ${TEQRUTA_DB_USERNAME}
+    password: ${TEQRUTA_DB_PASSWORD}
+  flyway:
+    url: ${TEQRUTA_DB_URL}
+    user: ${TEQRUTA_FLYWAY_USERNAME:${TEQRUTA_DB_USERNAME}}
+    password: ${TEQRUTA_FLYWAY_PASSWORD:${TEQRUTA_DB_PASSWORD}}
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      accept-float-as-int: false
+    datatype:
+      enum:
+        fail-on-numbers-for-enums: true
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      show-components: never
+teqruta:
+  jwt:
+    secret-base64: ${TEQRUTA_JWT_SECRET_BASE64}
+
