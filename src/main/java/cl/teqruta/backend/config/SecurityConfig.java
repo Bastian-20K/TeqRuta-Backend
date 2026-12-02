@@ -2,7 +2,9 @@ package cl.teqruta.backend.config;
 
 import java.util.List;
 
+import cl.teqruta.backend.security.LimiteLogin;
 import jakarta.servlet.DispatcherType;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.*;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -15,6 +17,13 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration(proxyBeanMethods = false)
 @Profile("!crear-usuario")
 public class SecurityConfig {
+    @Bean
+    LimiteLogin limiteLogin(@Value("${teqruta.login.por-cuenta}") int porCuenta,
+                            @Value("${teqruta.login.global}") int global,
+                            @Value("${teqruta.login.ventana-segundos}") int ventanaSegundos) {
+        return new LimiteLogin(porCuenta, global, ventanaSegundos);
+    }
+
     @Bean
     SecurityFilterChain api(HttpSecurity http) throws Exception {
         return http

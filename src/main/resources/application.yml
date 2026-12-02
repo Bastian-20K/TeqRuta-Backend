@@ -1,5 +1,6 @@
 server:
-  port: 8080
+  port: 8181
+  forward-headers-strategy: none
 spring:
   application:
     name: teqruta-backend
@@ -36,6 +37,10 @@ management:
       show-details: never
       show-components: never
 teqruta:
+  login:
+    por-cuenta: ${TEQRUTA_LOGIN_POR_CUENTA:5}
+    global: ${TEQRUTA_LOGIN_GLOBAL:30}
+    ventana-segundos: ${TEQRUTA_LOGIN_VENTANA_SEGUNDOS:60}
   jwt:
     secret-base64: ${TEQRUTA_JWT_SECRET_BASE64}
 

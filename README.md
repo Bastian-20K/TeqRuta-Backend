@@ -1,6 +1,6 @@
 # TeqRuta Backend
 
-API monolítica para respaldar los viajes registrados en Android y sus fotografías de boletas. Usa Java 25, Spring Boot 4.0.10 y Maven Wrapper 3.3.4 con Maven 3.9.14. El JAR sirve en el puerto 8080. La configuración original documenta MySQL 8.4 y el flujo de viajes ya se verificó con MariaDB de XAMPP.
+API monolítica para respaldar los viajes registrados en Android y sus fotografías de boletas. Usa Java 25, Spring Boot 4.0.10 y Maven Wrapper 3.3.4 con Maven 3.9.14. El servidor HTTP usa el puerto 8181 de forma predeterminada. La configuración original documenta MySQL 8.4 y el flujo de viajes ya se verificó con MariaDB de XAMPP.
 
 ## Estructura
 
@@ -98,6 +98,8 @@ java -jar .\target\teqruta-backend-0.1.0-SNAPSHOT.jar --spring.profiles.active=c
 java -jar .\target\teqruta-backend-0.1.0-SNAPSHOT.jar
 ```
 
+Puedes cambiar el puerto HTTP con la variable de entorno `SERVER_PORT` (por ejemplo, `$env:SERVER_PORT = '8182'` en PowerShell) o con el argumento `--server.port=8182` después del nombre del JAR. Si defines ambos, prevalece el argumento.
+
 `ADMIN`, `SUPERVISOR` y `FINANZAS` pueden autenticarse. Los endpoints actuales de viajes se reservan a `TECNICO`, siempre para sus propios viajes. El alta administrativa se realiza exclusivamente por consola.
 
 ## Contrato HTTP
@@ -129,6 +131,24 @@ Respuesta:
 ```
 
 Spring Security emite y valida JWT con HS256, emisor `teqruta-backend` y expiración de 15 minutos. El sujeto es el ID de la cuenta. Para cada operación sobre viajes se verifica en MySQL que la cuenta siga habilitada y tenga rol `TECNICO`. Las contraseñas usan BCrypt con costo 12.
+
+### Límite de intentos de login
+
+`POST /api/auth/login` aplica dos cupos sobre la misma ventana deslizante, uno por nombre de usuario y otro global por proceso. Todos los intentos admitidos cuentan, con resultado exitoso o fallido y para nombres existentes o desconocidos. El cupo se reserva antes de acceder a la base de datos o ejecutar BCrypt. Las solicitudes que fallan la validación inicial del JSON o de sus campos mantienen su respuesta de validación.
+
+| Variable de entorno | Predeterminado | Significado |
+| --- | --- | --- |
+| `TEQRUTA_LOGIN_POR_CUENTA` | 5 | Intentos admitidos por nombre de usuario dentro de la ventana |
+| `TEQRUTA_LOGIN_GLOBAL` | 30 | Intentos admitidos en todo el proceso dentro de la ventana |
+| `TEQRUTA_LOGIN_VENTANA_SEGUNDOS` | 60 | Duración de la ventana deslizante |
+
+Los valores son enteros y deben cumplir `1 <= por cuenta <= global <= 10000` y `1 <= ventana <= 3600`. Si alguno de los cupos está lleno, la API devuelve `429 Too Many Requests`, un cuerpo `application/problem+json`, `Cache-Control: no-store` y `Retry-After` con los segundos hasta que ambos cupos puedan volver a admitir la solicitud, redondeados hacia arriba. El intervalo se calcula con los intentos ya admitidos y otras solicitudes pueden ocupar el cupo mientras se espera. Los rechazos por límite no consumen cupo ni prolongan la espera.
+
+El estado reside en memoria y se reinicia al reiniciar el backend. Se guardan como máximo tantos intentos y nombres de usuario como indique el cupo global. Las entradas vencidas se retiran al llegar una nueva solicitud válida. Las instancias no comparten cupos. El límite controla admisiones por ventana y permite ráfagas hasta agotar el cupo. Un tercero puede agotar temporalmente el cupo de un nombre conocido o el global.
+
+Para el túnel HTTPS temporal con ngrok, el backend aplica los mismos cupos a todas las solicitudes. Spring Boot ignora cabeceras de reenvío mediante `server.forward-headers-strategy: none`. El límite usa el nombre de usuario y el cupo global, sin usar IP ni `X-Forwarded-For`. Este control cubre la autenticación y no limita la recepción o el análisis de solicitudes HTTP.
+
+Las rutas de viajes y boletas requieren JWT de técnico y verificación de propietario. El login y `GET /actuator/health` son las rutas públicas declaradas. Actuator solo expone el estado general de salud, sin componentes ni detalles. La creación de usuarios sigue disponible por consola y el resto de rutas queda denegado.
 
 ### PUT y respuesta de viajes
 
@@ -228,7 +248,7 @@ El GET devuelve `200 OK` con los bytes originales, `Content-Type: image/jpeg` o 
 Con el servidor iniciado, ejecuta en PowerShell:
 
 ```powershell
-$base = 'http://localhost:8080'
+$base = 'http://localhost:8181'
 Invoke-RestMethod "$base/actuator/health"
 $cred = Get-Credential -UserName 'tecnico-prueba' -Message 'Credenciales TeqRuta'
 $login = @{ username = $cred.UserName; password = $cred.GetNetworkCredential().Password }
@@ -265,6 +285,8 @@ try {
 
 Las pruebas unitarias cubren los campos obligatorios y negativos, el cálculo de ambas tarifas, campos nulos, fechas, desbordamiento y validación de firma, emisor y expiración JWT.
 
+`LimiteLoginTest` cubre los cupos por cuenta y global, el vencimiento y redondeo de la espera, la rotación de cuentas, la concurrencia y la validación de la configuración.
+
 Para integración prepara un MySQL local con un esquema desechable llamado `teqruta_test` y una cuenta de pruebas con permisos de migración y CRUD sobre ese esquema. La suite arranca en un puerto aleatorio, ejecuta Flyway y crea usuarios y viajes ficticios. Usa un esquema descartable porque conserva los registros de prueba. Los reportes están en `target/failsafe-reports`.
 
 ```powershell
@@ -291,5 +313,5 @@ La integración verifica salud, login correcto e incorrecto, acceso sin token y 
 
 ## Límites de esta entrega
 
-Tarifas provisionales, listado sin paginación, JWT de corta duración con reautenticación y sin refresh token, y sin permisos de supervisión, finanzas o administración de viajes. Antes de exponer el login públicamente, configura limitación de intentos en el perímetro.
+Tarifas provisionales, listado sin paginación, JWT de corta duración con reautenticación y sin refresh token, y sin permisos de supervisión, finanzas o administración de viajes.
 

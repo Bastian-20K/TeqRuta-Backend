@@ -2,8 +2,12 @@ package cl.teqruta.backend.exception;
 
 import org.springframework.dao.ConcurrencyFailureException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.CacheControl;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -13,6 +17,15 @@ import org.springframework.web.multipart.MultipartException;
 
 @RestControllerAdvice
 public class ApiExceptionHandler {
+    @ExceptionHandler(LimiteLoginException.class)
+    ResponseEntity<ProblemDetail> limiteLogin(LimiteLoginException error) {
+        return ResponseEntity.status(error.status())
+                .contentType(MediaType.APPLICATION_PROBLEM_JSON)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(error.esperaSegundos()))
+                .cacheControl(CacheControl.noStore())
+                .body(ProblemDetail.forStatusAndDetail(error.status(), error.getMessage()));
+    }
+
     @ExceptionHandler(ApiException.class)
     ProblemDetail api(ApiException error) {
         return ProblemDetail.forStatusAndDetail(error.status(), error.getMessage());
